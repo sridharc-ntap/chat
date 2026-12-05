@@ -1,4 +1,4 @@
-"""Reflex chatbot UI backed by the llm-api-router Responses API."""
+"""Reflex chatbot UI backed by the LiteLLM Chat Completions API."""
 import logging
 import os
 from typing import Any
@@ -9,14 +9,14 @@ import reflex as rx
 logger = logging.getLogger(__name__)
 
 
-def _router_url() -> str:
-    return os.getenv("LLM_API_ROUTER_API_URL", "http://localhost:8000").rstrip("/")
+def _litellm_url() -> str:
+    return os.getenv("LITELLM_URL", "http://litellm-staging.dummydomain.com").rstrip("/")
 
 
-def _router_headers() -> dict[str, str]:
-    api_key = os.getenv("LLM_API_ROUTER_API_KEY", "")
+def _litellm_headers() -> dict[str, str]:
+    api_key = os.getenv("LITELLM_API_KEY", "")
     if not api_key:
-        raise RuntimeError("LLM_API_ROUTER_API_KEY is not configured")
+        raise RuntimeError("LITELLM_API_KEY is not configured")
     return {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -24,23 +24,22 @@ def _router_headers() -> dict[str, str]:
 
 
 def _response_text(payload: dict[str, Any]) -> str:
-    output_text = payload.get("output_text")
-    if isinstance(output_text, str) and output_text:
-        return output_text
-
-    parts: list[str] = []
-    for item in payload.get("output", []):
-        if not isinstance(item, dict):
-            continue
-        for content in item.get("content", []):
-            if not isinstance(content, dict):
-                continue
-            text = content.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-    if parts:
-        return "".join(parts)
-    raise ValueError("Responses API returned no text output")
+    choices = payload.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        message = choices[0].get("message")
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content:
+                return content
+            if isinstance(content, list):
+                parts = [
+                    item["text"]
+                    for item in content
+                    if isinstance(item, dict) and isinstance(item.get("text"), str)
+                ]
+                if parts:
+                    return "".join(parts)
+    raise ValueError("Chat Completions API returned no text content")
 
 
 class ChatState(rx.State):
@@ -57,8 +56,8 @@ class ChatState(rx.State):
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(
-                    f"{_router_url()}/v1/models",
-                    headers=_router_headers(),
+                    f"{_litellm_url()}/v1/models",
+                    headers=_litellm_headers(),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -74,7 +73,7 @@ class ChatState(rx.State):
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
             logger.exception("Unable to load chatbot models")
             self.models = []
-            self.error_message = "Unable to load models from the LLM router."
+            self.error_message = "Unable to load models from LiteLLM."
 
     def select_model(self, model: str) -> None:
         if model in self.models:
@@ -108,11 +107,11 @@ class ChatState(rx.State):
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(
-                    f"{_router_url()}/v1/responses",
-                    headers=_router_headers(),
+                    f"{_litellm_url()}/v1/chat/completions",
+                    headers=_litellm_headers(),
                     json={
                         "model": self.selected_model,
-                        "input": conversation,
+                        "messages": conversation,
                         "stream": False,
                     },
                 )
@@ -122,7 +121,7 @@ class ChatState(rx.State):
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
             logger.exception("Chatbot request failed")
             self.messages = self.messages[:-1]
-            self.error_message = "The router could not complete the request."
+            self.error_message = "LiteLLM could not complete the request."
         finally:
             self.loading = False
 
@@ -130,16 +129,22 @@ class ChatState(rx.State):
 def message_bubble(message: dict[str, str]) -> rx.Component:
     is_user = message["role"] == "user"
     return rx.hstack(
-        rx.vstack(
-            rx.text(
-                rx.cond(is_user, "You", "Assistant"),
-                size="1",
-                weight="bold",
-                color="gray",
+        rx.box(
+            rx.vstack(
+                rx.text(
+                    rx.cond(is_user, "You", "Assistant"),
+                    size="1",
+                    weight="bold",
+                    color="gray",
+                ),
+                rx.text(message["content"], white_space="pre-wrap"),
+                align="start",
+                spacing="1",
             ),
-            rx.text(message["content"], white_space="pre-wrap"),
-            align="start",
-            spacing="1",
+            max_width="85%",
+            padding="0.85em 1em",
+            border_radius="16px",
+            background=rx.cond(is_user, "var(--accent-a3)", "var(--gray-a3)"),
         ),
         justify=rx.cond(is_user, "end", "start"),
         width="100%",
@@ -149,27 +154,11 @@ def message_bubble(message: dict[str, str]) -> rx.Component:
 def chat_page() -> rx.Component:
     return rx.vstack(
         rx.hstack(
-            rx.vstack(
-                rx.heading("LLM Chat", size="7"),
-                rx.text("Chat with the models configured in llm-api-router.", color="gray"),
-                align="start",
-                spacing="1",
-            ),
+            rx.heading("LLM Chat", size="7"),
             rx.spacer(),
             rx.button("New chat", rx.icon("plus"), on_click=ChatState.new_chat, variant="soft"),
             width="100%",
-            align="start",
-        ),
-        rx.hstack(
-            rx.select(
-                ChatState.models,
-                value=ChatState.selected_model,
-                on_change=ChatState.select_model,
-                placeholder="Select a model",
-                width="280px",
-            ),
-            rx.button("Clear history", on_click=ChatState.new_chat, variant="ghost"),
-            width="100%",
+            align="center",
         ),
         rx.cond(
             ChatState.error_message,
@@ -180,45 +169,84 @@ def chat_page() -> rx.Component:
                 ChatState.messages,
                 rx.foreach(ChatState.messages, message_bubble),
                 rx.center(
-                    rx.text("Start a conversation.", color="gray"),
+                    rx.vstack(
+                        rx.icon("messages-square", size=32, color="var(--gray-9)"),
+                        rx.text("Start a conversation", color="gray", weight="medium"),
+                        rx.text("Choose a model and send a message to get started.", color="gray"),
+                        align="center",
+                        spacing="2",
+                    ),
                     flex="1",
                 ),
             ),
             width="100%",
             flex="1",
-            min_height="420px",
-            padding="1.5em",
-            border="1px solid var(--gray-a5)",
-            border_radius="var(--radius-3)",
+            min_height="520px",
+            padding="1.75em",
+            border="1px solid var(--gray-a6)",
+            border_radius="20px",
+            background="var(--color-panel)",
             align="stretch",
             overflow_y="auto",
         ),
         rx.form(
-            rx.hstack(
-                rx.text_area(
-                    value=ChatState.draft,
-                    on_change=ChatState.set_draft,
-                    placeholder="Ask a question...",
-                    rows="3",
-                    flex="1",
+            rx.vstack(
+                rx.hstack(
+                    rx.select(
+                        ChatState.models,
+                        value=ChatState.selected_model,
+                        on_change=ChatState.select_model,
+                        placeholder="Select a model",
+                        width="280px",
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        "Clear history",
+                        rx.icon("trash-2"),
+                        on_click=ChatState.new_chat,
+                        variant="ghost",
+                        color_scheme="gray",
+                    ),
+                    width="100%",
+                    align="center",
                 ),
-                rx.button(
-                    rx.cond(ChatState.loading, "Sending...", "Send"),
-                    type="submit",
-                    disabled=ChatState.loading,
+                rx.hstack(
+                    rx.text_area(
+                        value=ChatState.draft,
+                        on_change=ChatState.set_draft,
+                        placeholder="Ask a question...",
+                        rows="4",
+                        enter_key_submit=~ChatState.loading,
+                        flex="1",
+                        resize="vertical",
+                    ),
+                    rx.button(
+                        rx.cond(ChatState.loading, "Sending...", "Send"),
+                        type="submit",
+                        disabled=ChatState.loading,
+                        size="3",
+                    ),
+                    width="100%",
+                    align="end",
                 ),
                 width="100%",
-                align="end",
+                spacing="3",
             ),
             on_submit=lambda _: ChatState.send_message(),
             width="100%",
+            padding="1.25em",
+            border="1px solid var(--gray-a6)",
+            border_radius="20px",
+            background="var(--color-panel)",
+            box_shadow="0 8px 24px var(--gray-a3)",
         ),
         width="100%",
-        max_width="960px",
+        max_width="1200px",
         min_height="100vh",
-        padding="2em",
+        padding="2em 1.5em",
         margin="auto",
         align="stretch",
+        spacing="5",
     )
 
 

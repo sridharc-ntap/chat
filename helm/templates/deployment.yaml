@@ -23,9 +23,9 @@ spec:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
           env:
-            - name: LLM_API_ROUTER_API_URL
-              value: {{ .Values.router.url | quote }}
-            - name: LLM_API_ROUTER_API_KEY
+            - name: LITELLM_URL
+              value: {{ .Values.litellm.url | quote }}
+            - name: LITELLM_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secret.name }}
