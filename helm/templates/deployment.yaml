@@ -30,6 +30,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secret.name }}
                   key: {{ .Values.secret.apiKey }}
+            {{ if .Values.reflex.apiUrl }}
+            - name: REFLEX_API_URL
+              value: {{ .Values.reflex.apiUrl | quote }}
+            {{ end }}
+            {{ if .Values.reflex.deployUrl }}
+            - name: REFLEX_DEPLOY_URL
+              value: {{ .Values.reflex.deployUrl | quote }}
+            {{ end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:

@@ -27,6 +27,10 @@ ingress:
 litellm:
   url: 
 
+reflex:
+  apiUrl: ""
+  deployUrl: ""
+
 secret:
   name: litellm-secret
   apiKey: api-key

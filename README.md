@@ -40,6 +40,9 @@ The Helm chart is under `helm/`. The staging Argo CD application is
 `gitops/apps/chat/staging.yaml` and deploys the app into the `chat-staging`
 namespace. It connects to LiteLLM in `litellm-staging` and exposes the app
 through the nginx Ingress at `chat-staging.dummydomain.com`.
+The staging values configure Reflex to use the Ingress origin for its API and
+deploy URLs, so browser WebSocket traffic stays on the Ingress port instead of
+connecting directly to the container's port 3000.
 
 Kubernetes Secrets are namespace-scoped. Before syncing the Argo CD application,
 create a chat-specific Secret in `chat-staging` containing a LiteLLM API key
