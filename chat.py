@@ -2,11 +2,13 @@
 import logging
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import reflex as rx
 
 logger = logging.getLogger(__name__)
+NO_MCP_SERVER = "No MCP server"
 
 
 def _litellm_url() -> str:
@@ -42,11 +44,37 @@ def _response_text(payload: dict[str, Any]) -> str:
     raise ValueError("Chat Completions API returned no text content")
 
 
+def _extract_mcp_server_aliases(payload: Any) -> list[str]:
+    if not isinstance(payload, list):
+        raise ValueError("MCP server list must be a JSON array")
+
+    aliases = []
+    for server in payload:
+        if not isinstance(server, dict):
+            continue
+        alias = server.get("alias") or server.get("server_name")
+        if isinstance(alias, str) and alias.strip():
+            aliases.append(alias.strip())
+    return sorted(set(aliases))
+
+
+def _mcp_tool(server_alias: str) -> dict[str, str]:
+    return {
+        "type": "mcp",
+        "server_label": "chat_mcp",
+        "server_url": f"litellm_proxy/mcp/{quote(server_alias, safe='')}",
+        "require_approval": "never",
+    }
+
+
 class ChatState(rx.State):
     """Conversation state isolated to the current browser session."""
 
     models: list[str] = []
     selected_model: str = ""
+    mcp_servers: list[str] = [NO_MCP_SERVER]
+    selected_mcp_server: str = NO_MCP_SERVER
+    mcp_error_message: str = ""
     messages: list[dict[str, str]] = []
     draft: str = ""
     loading: bool = False
@@ -75,9 +103,33 @@ class ChatState(rx.State):
             self.models = []
             self.error_message = "Unable to load models from LiteLLM."
 
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{_litellm_url()}/v1/mcp/server",
+                    headers=_litellm_headers(),
+                )
+                response.raise_for_status()
+                aliases = _extract_mcp_server_aliases(response.json())
+            self.mcp_servers = [NO_MCP_SERVER, *aliases]
+            if self.selected_mcp_server not in self.mcp_servers:
+                self.selected_mcp_server = NO_MCP_SERVER
+            self.mcp_error_message = (
+                "" if aliases else "No MCP servers are available to this API key."
+            )
+        except (httpx.HTTPError, RuntimeError, ValueError):
+            logger.exception("Unable to load chatbot MCP servers")
+            self.mcp_servers = [NO_MCP_SERVER]
+            self.selected_mcp_server = NO_MCP_SERVER
+            self.mcp_error_message = "Unable to load MCP servers from LiteLLM."
+
     def select_model(self, model: str) -> None:
         if model in self.models:
             self.selected_model = model
+
+    def select_mcp_server(self, server: str) -> None:
+        if server in self.mcp_servers:
+            self.selected_mcp_server = server
 
     def set_draft(self, draft: str) -> None:
         self.draft = draft
@@ -105,15 +157,19 @@ class ChatState(rx.State):
         self.error_message = ""
         self.loading = True
         try:
+            request_body: dict[str, Any] = {
+                "model": self.selected_model,
+                "messages": conversation,
+                "stream": False,
+            }
+            if self.selected_mcp_server != NO_MCP_SERVER:
+                request_body["tools"] = [_mcp_tool(self.selected_mcp_server)]
+
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(
                     f"{_litellm_url()}/v1/chat/completions",
                     headers=_litellm_headers(),
-                    json={
-                        "model": self.selected_model,
-                        "messages": conversation,
-                        "stream": False,
-                    },
+                    json=request_body,
                 )
                 response.raise_for_status()
                 assistant_text = _response_text(response.json())
@@ -199,6 +255,12 @@ def chat_page() -> rx.Component:
                         placeholder="Select a model",
                         width="280px",
                     ),
+                    rx.select(
+                        ChatState.mcp_servers,
+                        value=ChatState.selected_mcp_server,
+                        on_change=ChatState.select_mcp_server,
+                        width="280px",
+                    ),
                     rx.spacer(),
                     rx.button(
                         "Clear history",
@@ -209,6 +271,15 @@ def chat_page() -> rx.Component:
                     ),
                     width="100%",
                     align="center",
+                ),
+                rx.cond(
+                    ChatState.mcp_error_message,
+                    rx.text(ChatState.mcp_error_message, color="red", size="2"),
+                ),
+                rx.text(
+                    "Selected MCP tools run automatically with this API key's permissions.",
+                    color="gray",
+                    size="1",
                 ),
                 rx.hstack(
                     rx.text_area(

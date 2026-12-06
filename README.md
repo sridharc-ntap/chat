@@ -27,10 +27,16 @@ reflex run
 
 Open `http://localhost:3000`. The app loads the available models from
 `GET /v1/models`. Selecting a model applies it to subsequent requests.
+It also lists MCP servers available to the configured API key from
+`GET /v1/mcp/server`. Selecting a server adds its MCP tool to chat requests,
+scoped to that server.
 
 Each message sends the complete current conversation to
 `POST /v1/chat/completions` as the `messages` value, preserving context across
 turns.
+When an MCP server is selected, LiteLLM automatically executes any tools the
+model chooses to call, using the configured API key and that server's
+permissions. Select only MCP servers you trust.
 `New chat` and `Clear history` remove the conversation from the current browser
 session. No conversation history is stored in a database.
 
@@ -43,6 +49,9 @@ through the nginx Ingress at `chat-staging.dummydomain.com`.
 The staging values configure Reflex to use the Ingress origin for its API and
 deploy URLs, so browser WebSocket traffic stays on the Ingress port instead of
 connecting directly to the container's port 3000.
+Chat connects to LiteLLM through the internal
+`staging-litellm-gateway.litellm-staging.svc.cluster.local:4000` service rather
+than the public LiteLLM Ingress.
 
 Kubernetes Secrets are namespace-scoped. Before syncing the Argo CD application,
 create a chat-specific Secret in `chat-staging` containing a LiteLLM API key
