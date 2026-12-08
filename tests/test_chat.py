@@ -26,7 +26,7 @@ class McpServerHelpersTest(unittest.TestCase):
             _mcp_tool("es_mcp"),
             {
                 "type": "mcp",
-                "server_label": "chat_mcp",
+                "server_label": "es_mcp",
                 "server_url": "litellm_proxy/mcp/es_mcp",
                 "require_approval": "never",
                 "allowed_tools": ["es_mcp-list_indices", "es_mcp-search"],

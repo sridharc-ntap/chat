@@ -79,7 +79,7 @@ def _extract_mcp_server_aliases(payload: Any) -> list[str]:
 def _mcp_tool(server_alias: str) -> dict[str, Any]:
     tool: dict[str, Any] = {
         "type": "mcp",
-        "server_label": "chat_mcp",
+        "server_label": server_alias,
         "server_url": f"litellm_proxy/mcp/{quote(server_alias, safe='')}",
         "require_approval": "never",
     }
