@@ -1,6 +1,11 @@
 import unittest
 
-from chat import _extract_mcp_server_aliases, _mcp_tool, _response_text
+from chat import (
+    _extract_mcp_server_aliases,
+    _mcp_tool,
+    _response_text,
+    _responses_input,
+)
 
 
 class McpServerHelpersTest(unittest.TestCase):
@@ -35,17 +40,10 @@ class McpServerHelpersTest(unittest.TestCase):
 
     def test_reports_mcp_tool_call_without_final_answer(self) -> None:
         payload = {
-            "choices": [
+            "output": [
                 {
-                    "finish_reason": "tool_calls",
-                    "message": {
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "function": {"name": "es_mcp-search"},
-                            }
-                        ],
-                    },
+                    "type": "mcp_call",
+                    "name": "es_mcp-search",
                 }
             ]
         }
@@ -54,6 +52,37 @@ class McpServerHelpersTest(unittest.TestCase):
             ValueError, "es_mcp-search.*Check the LiteLLM and MCP server logs"
         ):
             _response_text(payload)
+
+    def test_extracts_responses_api_output_text(self) -> None:
+        payload = {
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Found logs."}],
+                }
+            ]
+        }
+
+        self.assertEqual(_response_text(payload), "Found logs.")
+
+    def test_converts_chat_history_to_responses_input(self) -> None:
+        messages = [
+            {"role": "user", "content": "List indices"},
+            {"role": "assistant", "content": "Found one index."},
+        ]
+
+        self.assertEqual(
+            _responses_input(messages),
+            [
+                {"type": "message", "role": "user", "content": "List indices"},
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": "Found one index.",
+                },
+            ],
+        )
 
 
 if __name__ == "__main__":

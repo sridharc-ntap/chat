@@ -25,38 +25,50 @@ def _litellm_headers() -> dict[str, str]:
     }
 
 
+def _responses_input(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [
+        {"type": "message", "role": message["role"], "content": message["content"]}
+        for message in messages
+    ]
+
+
 def _response_text(payload: dict[str, Any]) -> str:
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-        choice = choices[0]
-        message = choice.get("message")
-        if isinstance(message, dict):
-            content = message.get("content")
-            if isinstance(content, str) and content:
-                return content
-            if isinstance(content, list):
-                parts = [
-                    item["text"]
-                    for item in content
-                    if isinstance(item, dict) and isinstance(item.get("text"), str)
-                ]
-                if parts:
-                    return "".join(parts)
-            tool_calls = message.get("tool_calls")
-            if isinstance(tool_calls, list):
-                tool_names = [
-                    call["function"]["name"]
-                    for call in tool_calls
-                    if isinstance(call, dict)
-                    and isinstance(call.get("function"), dict)
-                    and isinstance(call["function"].get("name"), str)
-                ]
-                if tool_names:
-                    names = ", ".join(tool_names)
-                    raise ValueError(
-                        "LiteLLM returned MCP tool call(s) without a final answer "
-                        f"({names}). Check the LiteLLM and MCP server logs."
+    output_text = payload.get("output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text
+
+    output = payload.get("output")
+    if isinstance(output, list):
+        text_parts = []
+        tool_names = []
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "message" and item.get("role") == "assistant":
+                content = item.get("content")
+                if isinstance(content, list):
+                    text_parts.extend(
+                        part["text"]
+                        for part in content
+                        if isinstance(part, dict)
+                        and part.get("type") in {"output_text", "text"}
+                        and isinstance(part.get("text"), str)
                     )
+                elif isinstance(content, str):
+                    text_parts.append(content)
+            elif item.get("type") in {"mcp_call", "function_call"}:
+                name = item.get("name")
+                if isinstance(name, str):
+                    tool_names.append(name)
+
+        if text_parts:
+            return "".join(text_parts)
+        if tool_names:
+            names = ", ".join(tool_names)
+            raise ValueError(
+                "LiteLLM returned MCP tool call(s) without a final answer "
+                f"({names}). Check the LiteLLM and MCP server logs."
+            )
     raise ValueError(
         "LiteLLM returned no assistant text. Check the LiteLLM and MCP server logs."
     )
@@ -89,6 +101,20 @@ def _mcp_tool(server_alias: str) -> dict[str, Any]:
             f"{server_alias}-search",
         ]
     return tool
+
+
+ELASTICSEARCH_MCP_INSTRUCTIONS = (
+    "Use the selected Elasticsearch MCP server to answer log queries. If the "
+    "user asks to find an index and then fetch logs, call list_indices first, "
+    "then call search using the exact index name returned. Pass query_body as "
+    "a valid Elasticsearch Query DSL object; do not put the index name inside "
+    "query_body. For recent logs, use a structure like "
+    '{"size":20,"sort":[{"@timestamp":{"order":"desc"}}],'
+    '"query":{"range":{"@timestamp":{"gte":"now-5m","lte":"now"}}}} '
+    "and adjust the interval to the user's request. If no filter is requested, "
+    'use {"size":20,"query":{"match_all":{}}}. Do not stop after listing '
+    "indices when the user also asked to fetch logs."
+)
 
 
 class ChatState(rx.State):
@@ -183,15 +209,17 @@ class ChatState(rx.State):
         try:
             request_body: dict[str, Any] = {
                 "model": self.selected_model,
-                "messages": conversation,
+                "input": _responses_input(conversation),
                 "stream": False,
             }
             if self.selected_mcp_server != NO_MCP_SERVER:
                 request_body["tools"] = [_mcp_tool(self.selected_mcp_server)]
+                if self.selected_mcp_server == "es_mcp":
+                    request_body["instructions"] = ELASTICSEARCH_MCP_INSTRUCTIONS
 
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(
-                    f"{_litellm_url()}/v1/chat/completions",
+                    f"{_litellm_url()}/v1/responses",
                     headers=_litellm_headers(),
                     json=request_body,
                 )

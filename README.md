@@ -34,11 +34,12 @@ to index listing and search so log queries do not select unrelated mapping or
 shard operations.
 
 Each message sends the complete current conversation to
-`POST /v1/chat/completions` as the `messages` value, preserving context across
-turns.
+`POST /v1/responses` as the `input` value, preserving context across turns.
 When an MCP server is selected, LiteLLM automatically executes any tools the
 model chooses to call, using the configured API key and that server's
-permissions. Select only MCP servers you trust.
+permissions. For `es_mcp`, the app directs the model to list indices before
+searching and to use the returned index name in a valid Elasticsearch query.
+Select only MCP servers you trust.
 `New chat` and `Clear history` remove the conversation from the current browser
 session. No conversation history is stored in a database.
 
