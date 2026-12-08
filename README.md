@@ -29,7 +29,9 @@ Open `http://localhost:3000`. The app loads the available models from
 `GET /v1/models`. Selecting a model applies it to subsequent requests.
 It also lists MCP servers available to the configured API key from
 `GET /v1/mcp/server`. Selecting a server adds its MCP tool to chat requests,
-scoped to that server.
+scoped to that server. For the `es_mcp` server, chat limits the available tools
+to index listing and search so log queries do not select unrelated mapping or
+shard operations.
 
 Each message sends the complete current conversation to
 `POST /v1/chat/completions` as the `messages` value, preserving context across

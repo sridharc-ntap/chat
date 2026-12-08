@@ -1,6 +1,6 @@
 import unittest
 
-from chat import _extract_mcp_server_aliases, _mcp_tool
+from chat import _extract_mcp_server_aliases, _mcp_tool, _response_text
 
 
 class McpServerHelpersTest(unittest.TestCase):
@@ -29,8 +29,31 @@ class McpServerHelpersTest(unittest.TestCase):
                 "server_label": "chat_mcp",
                 "server_url": "litellm_proxy/mcp/es_mcp",
                 "require_approval": "never",
+                "allowed_tools": ["es_mcp-list_indices", "es_mcp-search"],
             },
         )
+
+    def test_reports_mcp_tool_call_without_final_answer(self) -> None:
+        payload = {
+            "choices": [
+                {
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "function": {"name": "es_mcp-search"},
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+
+        with self.assertRaisesRegex(
+            ValueError, "es_mcp-search.*Check the LiteLLM and MCP server logs"
+        ):
+            _response_text(payload)
 
 
 if __name__ == "__main__":

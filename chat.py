@@ -28,7 +28,8 @@ def _litellm_headers() -> dict[str, str]:
 def _response_text(payload: dict[str, Any]) -> str:
     choices = payload.get("choices")
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-        message = choices[0].get("message")
+        choice = choices[0]
+        message = choice.get("message")
         if isinstance(message, dict):
             content = message.get("content")
             if isinstance(content, str) and content:
@@ -41,7 +42,24 @@ def _response_text(payload: dict[str, Any]) -> str:
                 ]
                 if parts:
                     return "".join(parts)
-    raise ValueError("Chat Completions API returned no text content")
+            tool_calls = message.get("tool_calls")
+            if isinstance(tool_calls, list):
+                tool_names = [
+                    call["function"]["name"]
+                    for call in tool_calls
+                    if isinstance(call, dict)
+                    and isinstance(call.get("function"), dict)
+                    and isinstance(call["function"].get("name"), str)
+                ]
+                if tool_names:
+                    names = ", ".join(tool_names)
+                    raise ValueError(
+                        "LiteLLM returned MCP tool call(s) without a final answer "
+                        f"({names}). Check the LiteLLM and MCP server logs."
+                    )
+    raise ValueError(
+        "LiteLLM returned no assistant text. Check the LiteLLM and MCP server logs."
+    )
 
 
 def _extract_mcp_server_aliases(payload: Any) -> list[str]:
@@ -58,13 +76,19 @@ def _extract_mcp_server_aliases(payload: Any) -> list[str]:
     return sorted(set(aliases))
 
 
-def _mcp_tool(server_alias: str) -> dict[str, str]:
-    return {
+def _mcp_tool(server_alias: str) -> dict[str, Any]:
+    tool: dict[str, Any] = {
         "type": "mcp",
         "server_label": "chat_mcp",
         "server_url": f"litellm_proxy/mcp/{quote(server_alias, safe='')}",
         "require_approval": "never",
     }
+    if server_alias == "es_mcp":
+        tool["allowed_tools"] = [
+            f"{server_alias}-list_indices",
+            f"{server_alias}-search",
+        ]
+    return tool
 
 
 class ChatState(rx.State):
@@ -174,10 +198,15 @@ class ChatState(rx.State):
                 response.raise_for_status()
                 assistant_text = _response_text(response.json())
             self.messages = [*conversation, {"role": "assistant", "content": assistant_text}]
-        except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as exc:
             logger.exception("Chatbot request failed")
             self.messages = self.messages[:-1]
-            self.error_message = "LiteLLM could not complete the request."
+            self.error_message = (
+                str(exc)
+                if isinstance(exc, ValueError)
+                and str(exc).startswith("LiteLLM returned")
+                else "LiteLLM could not complete the request."
+            )
         finally:
             self.loading = False
 
