@@ -33,7 +33,7 @@ reflex:
 
 secret:
   name: litellm-secret
-  apiKey: api-key
+  apiKey: LITELLM_API_KEY
 
 resources: {}
 
